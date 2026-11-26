@@ -76,7 +76,7 @@ bool Landscape::create(Level *level, const Entity *viewer)
         return false;
     }
     roadChunk.mesh->setWireframe(false);
-    roadChunk.mesh->setPosition(entity->position);
+    roadChunk.mesh->setPosition(Vector(0.0f, SCENE_ANCHOR_Z));
     activeMesh = roadChunk.mesh;
     activeTriangleCapacity = roadTriangleCapacity;
 
@@ -98,7 +98,7 @@ bool Landscape::create(Level *level, const Entity *viewer)
             return false;
         }
         chunk.mesh->setWireframe(false);
-        chunk.mesh->setPosition(entity->position);
+        chunk.mesh->setPosition(Vector(0.0f, SCENE_ANCHOR_Z));
     }
     entity->is_visible = false;
 
@@ -370,7 +370,8 @@ void Landscape::includeActivePoint(float x, float y, float z)
     if (!activeBoundsActive)
         return;
 
-    const Vector &position = city->position;
+    // The callback entity moves for draw ordering; bounds follow the mesh.
+    const Vector position = activeMesh->getPosition();
     const Vector point(x + position.x, y + position.z, z + position.y);
     if (!activeBoundsValid)
     {
@@ -593,7 +594,7 @@ void Landscape::addBuilding(const BuildingSpec &spec, int chunkIndex, bool rebui
         chunk.cache_valid = false;
         chunk.bounds_valid = false;
         mesh->setWireframe(false);
-        mesh->setPosition(city->position);
+        mesh->setPosition(Vector(0.0f, SCENE_ANCHOR_Z));
 
         Sprite3D *previousMesh = activeMesh;
         const uint16_t previousCapacity = activeTriangleCapacity;
