@@ -33,7 +33,7 @@ Pedestrian::Pedestrian(PicoGTA *city, int index, const char *personName, Vector 
     direction.z = 1.0f;
     speed = 0.02f;
 
-    sprite_3d = ENGINE_MEM_NEW Sprite3D(false);
+    sprite_3d = ENGINE_MEM_NEW Sprite3D();
     if (!sprite_3d)
     {
         sprite_3d_type = SPRITE_3D_NONE;
