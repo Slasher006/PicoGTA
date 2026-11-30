@@ -449,7 +449,10 @@ PicoGTA::PicoGTA(const char *username, const char *password)
       shouldExit(false),
       speed(0.0f),
       steering(0.0f),
-      walkAimPending(0.0f)
+      walkAimPending(0.0f),
+      walkBackHeading(0.0f),
+      walkReversing(false),
+      lastDownFrame(0)
 {
     multiplayerStatus[0] = '\0';
     multiplayerPlayerId[0] = '\0';
@@ -549,7 +552,8 @@ void PicoGTA::resetInput()
 {
     lastInput = -1;
     lastWalkKey = -1;
-    walkAimPending = 0.0f;
+    if (multiplayerView != VIEW_GAME)
+        walkAimPending = 0.0f;
     inputPressed = false;
     if (engine)
         engine->updateGameInput(-1);
@@ -1097,82 +1101,85 @@ void PicoGTA::walkPlayer(Player *activePlayer, Game *game)
     else if (input == INPUT_KEY_RIGHT && prevWalkKey != INPUT_KEY_RIGHT)
         walkAimPending -= walkTurn;
 
-    // Ease rotation, keep pace with movement
-    float delta = walkAimPending * turnLerp;
-    walkAimPending -= delta;
-    if (delta != 0.0f)
+    auto turnAim = [&](float angle)
     {
-        float cos_delta = cosf(delta);
-        float sin_delta = sinf(delta);
-        float new_x = aim_x * cos_delta + aim_y * sin_delta;
-        float new_y = -aim_x * sin_delta + aim_y * cos_delta;
-        activePlayer->direction.x = new_x;
-        activePlayer->direction.y = new_y;
+        const float c = cosf(angle);
+        const float s = sinf(angle);
+        const float new_x = aim_x * c + aim_y * s;
+        const float new_y = -aim_x * s + aim_y * c;
         aim_x = new_x;
         aim_y = new_y;
+    };
+
+    // A fresh down press turns the player around; the camera swings after them.
+    // Held keys arrive with small gaps, so a longer gap marks a new press.
+    const bool newDown = input == INPUT_KEY_DOWN && frameClock - lastDownFrame > 3;
+    if (input == INPUT_KEY_DOWN)
+        lastDownFrame = frameClock;
+    if (newDown)
+    {
+        turnAim(walkAimPending);
+        walkAimPending = cityPi;
+        walkBackHeading = atan2f(-aim_y, -aim_x);
+        walkReversing = true;
+    }
+    else if (input == INPUT_KEY_UP || input == INPUT_KEY_LEFT ||
+             input == INPUT_KEY_RIGHT)
+    {
+        walkReversing = false;
     }
 
-    float move_x = 0.0f;
-    float move_y = 0.0f;
+    // Moving forward ends the smoothing: finish the queued turn immediately
+    const float stepLerp = walkReversing ? 0.4f : turnLerp;
+    const float delta =
+        input == INPUT_KEY_UP ? walkAimPending : walkAimPending * stepLerp;
+    walkAimPending -= delta;
+    if (delta != 0.0f)
+        turnAim(delta);
+    if (walkReversing && absoluteFloat(walkAimPending) < 0.02f)
+        walkReversing = false;
+
+    // Facing and walking use the same direction the camera looks along
+    const float viewHeading = atan2f(aim_y, aim_x);
+    const float coastHeading = walkReversing ? walkBackHeading : viewHeading;
+
+    float movementHeading = coastHeading;
     if (input == INPUT_KEY_UP)
     {
-        move_x = aim_x;
-        move_y = aim_y;
+        speed = minFloat(walkSpeed, speed + walkAccel);
+        movementHeading = viewHeading;
     }
-    else if (input == INPUT_KEY_DOWN)
-    {
-        move_x = -aim_x;
-        move_y = -aim_y;
-    }
-    else if (input == INPUT_KEY_LEFT)
-    {
-        // Walk screen-left, perpendicular to aim
-        move_x = aim_y;
-        move_y = -aim_x;
-    }
-    else if (input == INPUT_KEY_RIGHT)
-    {
-        // Walk screen-right, perpendicular to aim
-        move_x = -aim_y;
-        move_y = aim_x;
-    }
-    if (move_x != 0.0f || move_y != 0.0f)
+    else if (input == INPUT_KEY_DOWN && !walkReversing)
     {
         speed = minFloat(walkSpeed, speed + walkAccel);
-        // Ease heading toward move direction
-        float targetHeading = atan2f(move_y, move_x);
-        float deltaH = targetHeading - heading;
-        while (deltaH > cityPi)
-            deltaH -= cityPi * 2.0f;
-        while (deltaH < -cityPi)
-            deltaH += cityPi * 2.0f;
-        heading += deltaH * turnLerp;
+        movementHeading = walkBackHeading;
     }
     else
     {
+        // Down held mid-swing falls through here: no walking until the camera finishes turning
         if (speed > 0.0f)
             speed = maxFloat(0.0f, speed - walkFriction);
         else
             speed = minFloat(0.0f, speed + walkFriction);
     }
-
-    const float dx = cosf(heading);
-    const float dz = sinf(heading);
+    heading = movementHeading;
+    const float dx = cosf(movementHeading);
+    const float dz = sinf(movementHeading);
     const float oldX = activePlayer->position.x;
     const float oldZ = activePlayer->position.y;
     const float nextX = oldX + dx * speed;
     const float nextZ = oldZ + dz * speed;
-    if (!landscape.blocked(nextX, nextZ, false) &&
+    if (!landscape.blocked(nextX, nextZ, false, oldX, oldZ) &&
         !carBlocked(nextX, nextZ, TRAFFIC_COUNT))
     {
         activePlayer->position_set(nextX, nextZ);
     }
     else
     {
-        if (!landscape.blocked(nextX, oldZ, false) &&
+        if (!landscape.blocked(nextX, oldZ, false, oldX, oldZ) &&
             !carBlocked(nextX, oldZ, TRAFFIC_COUNT))
             activePlayer->position_set(nextX, oldZ);
-        else if (!landscape.blocked(oldX, nextZ, false) &&
+        else if (!landscape.blocked(oldX, nextZ, false, oldX, oldZ) &&
                  !carBlocked(oldX, nextZ, TRAFFIC_COUNT))
             activePlayer->position_set(oldX, nextZ);
         speed *= 0.25f;
@@ -1181,7 +1188,7 @@ void PicoGTA::walkPlayer(Player *activePlayer, Game *game)
     // Player direction drives the camera heading
     activePlayer->direction.x = aim_x;
     activePlayer->direction.y = aim_y;
-    activePlayer->set3DSpriteRotation(atan2f(dz, dx) - cityPi * 0.5f);
+    activePlayer->set3DSpriteRotation(heading - cityPi * 0.5f);
     updateCameraDistance();
 }
 
@@ -1212,8 +1219,9 @@ void PicoGTA::driveCar(Player *activePlayer, Game *game)
     else if (input == INPUT_KEY_RIGHT && prevWalkKey != INPUT_KEY_RIGHT)
         walkAimPending -= walkTurn;
 
-    // Ease rotation, keep pace with movement
-    float delta = walkAimPending * turnLerp;
+    // Moving ends the smoothing: finish the queued turn immediately
+    const bool finishTurn = input == INPUT_KEY_UP || input == INPUT_KEY_DOWN;
+    float delta = finishTurn ? walkAimPending : walkAimPending * turnLerp;
     walkAimPending -= delta;
     if (delta != 0.0f)
     {
@@ -1251,17 +1259,17 @@ void PicoGTA::driveCar(Player *activePlayer, Game *game)
     const float oldZ = activePlayer->position.y;
     const float nextX = oldX + dx * speed;
     const float nextZ = oldZ + dz * speed;
-    if (!landscape.blocked(nextX, nextZ, true) &&
+    if (!landscape.blocked(nextX, nextZ, true, oldX, oldZ) &&
         !carBlocked(nextX, nextZ, TRAFFIC_COUNT))
     {
         activePlayer->position_set(nextX, nextZ);
     }
     else
     {
-        if (!landscape.blocked(nextX, oldZ, true) &&
+        if (!landscape.blocked(nextX, oldZ, true, oldX, oldZ) &&
             !carBlocked(nextX, oldZ, TRAFFIC_COUNT))
             activePlayer->position_set(nextX, oldZ);
-        else if (!landscape.blocked(oldX, nextZ, true) &&
+        else if (!landscape.blocked(oldX, nextZ, true, oldX, oldZ) &&
                  !carBlocked(oldX, nextZ, TRAFFIC_COUNT))
             activePlayer->position_set(oldX, nextZ);
         speed *= 0.25f;
@@ -1348,7 +1356,8 @@ void PicoGTA::updateTraffic(Vehicle *car)
     const float oldZ = car->position.y;
     float nextX = oldX + dx * trafficSpeed;
     float nextZ = oldZ + dz * trafficSpeed;
-    if (!landscape.blocked(nextX, nextZ, true) && !carBlocked(nextX, nextZ, index))
+    if (!landscape.blocked(nextX, nextZ, true, oldX, oldZ) &&
+        !carBlocked(nextX, nextZ, index))
     {
         car->position_set(nextX, nextZ);
     }
@@ -1635,7 +1644,8 @@ void PicoGTA::updatePerson(Pedestrian *person)
         person->set3DSpriteRotation(atan2f(ndz, ndx) - cityPi * 0.5f);
     }
 
-    if (landscape.blocked(x, z, false) || personBlocked(x, z, index))
+    if (landscape.blocked(x, z, false, person->position.x, person->position.y) ||
+        personBlocked(x, z, index))
     {
         person->keepOnSidewalk();
         return;
@@ -1861,7 +1871,7 @@ void PicoGTA::drawFullScreenMenu()
 
     const char *title = "MULTIPLAYER";
     if (multiplayerView == VIEW_TITLE)
-        title = "PICO CITY";
+        title = "PicoGTA";
     else if (multiplayerView == VIEW_LOBBIES)
         title = "OPEN LOBBIES";
     else if (multiplayerView == VIEW_ERROR)
