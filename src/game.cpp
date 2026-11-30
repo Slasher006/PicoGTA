@@ -868,8 +868,10 @@ bool PicoGTA::carBlocked(float x, float z, int skipIndex) const
     return false;
 }
 
-bool PicoGTA::personBlocked(float x, float z, int skipIndex) const
+bool PicoGTA::personBlocked(float x, float z, int skipIndex,
+                            float fromX, float fromZ, int &blockingPerson) const
 {
+    blockingPerson = -1;
     float selfWidth = 0.681f;
     float selfDepth = 0.649f;
     if (skipIndex >= 0 && skipIndex < PERSON_COUNT && people[skipIndex])
@@ -885,9 +887,16 @@ bool PicoGTA::personBlocked(float x, float z, int skipIndex) const
             continue;
         const float collisionX = (person->size.x + selfWidth) * 0.5f;
         const float collisionZ = (person->size.z + selfDepth) * 0.5f;
-        if (absoluteFloat(x - person->position.x) < collisionX &&
-            absoluteFloat(z - person->position.y) < collisionZ)
+        const float candidateX = absoluteFloat(x - person->position.x);
+        const float candidateZ = absoluteFloat(z - person->position.y);
+        const float currentX = absoluteFloat(fromX - person->position.x);
+        const float currentZ = absoluteFloat(fromZ - person->position.y);
+        if (candidateX < collisionX && candidateZ < collisionZ &&
+            (candidateX < currentX || candidateZ < currentZ))
+        {
+            blockingPerson = i;
             return true;
+        }
     }
 
     for (int i = 0; i < TRAFFIC_COUNT; ++i)
@@ -895,28 +904,56 @@ bool PicoGTA::personBlocked(float x, float z, int skipIndex) const
         Vehicle *car = traffic[i];
         if (!car || !car->is_visible)
             continue;
-        if (absoluteFloat(x - car->position.x) < (selfWidth + car->size.x) * 0.5f &&
-            absoluteFloat(z - car->position.y) < (selfDepth + car->size.z) * 0.5f)
+        const float collisionX = (selfWidth + car->size.x) * 0.5f;
+        const float collisionZ = (selfDepth + car->size.z) * 0.5f;
+        const float candidateX = absoluteFloat(x - car->position.x);
+        const float candidateZ = absoluteFloat(z - car->position.y);
+        const float currentX = absoluteFloat(fromX - car->position.x);
+        const float currentZ = absoluteFloat(fromZ - car->position.y);
+        if (candidateX < collisionX && candidateZ < collisionZ &&
+            (candidateX < currentX || candidateZ < currentZ))
             return true;
     }
 
-    if (player &&
-        absoluteFloat(x - player->position.x) < (player->size.x + selfWidth) * 0.5f &&
-        absoluteFloat(z - player->position.y) < (player->size.z + selfDepth) * 0.5f)
-        return true;
+    if (player)
+    {
+        const float collisionX = (player->size.x + selfWidth) * 0.5f;
+        const float collisionZ = (player->size.z + selfDepth) * 0.5f;
+        const float candidateX = absoluteFloat(x - player->position.x);
+        const float candidateZ = absoluteFloat(z - player->position.y);
+        const float currentX = absoluteFloat(fromX - player->position.x);
+        const float currentZ = absoluteFloat(fromZ - player->position.y);
+        if (candidateX < collisionX && candidateZ < collisionZ &&
+            (candidateX < currentX || candidateZ < currentZ))
+            return true;
+    }
 
-    if (playerCar && playerCar->is_visible &&
-        absoluteFloat(x - playerCar->position.x) < (selfWidth + playerCar->size.x) * 0.5f &&
-        absoluteFloat(z - playerCar->position.y) < (selfDepth + playerCar->size.z) * 0.5f)
-        return true;
+    if (playerCar && playerCar->is_visible)
+    {
+        const float collisionX = (selfWidth + playerCar->size.x) * 0.5f;
+        const float collisionZ = (selfDepth + playerCar->size.z) * 0.5f;
+        const float candidateX = absoluteFloat(x - playerCar->position.x);
+        const float candidateZ = absoluteFloat(z - playerCar->position.y);
+        const float currentX = absoluteFloat(fromX - playerCar->position.x);
+        const float currentZ = absoluteFloat(fromZ - playerCar->position.y);
+        if (candidateX < collisionX && candidateZ < collisionZ &&
+            (candidateX < currentX || candidateZ < currentZ))
+            return true;
+    }
 
     for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i)
     {
         Vehicle *car = remotePlayers[i].car;
         if (!remotePlayers[i].active || !car || !car->is_visible)
             continue;
-        if (absoluteFloat(x - car->position.x) < (selfWidth + car->size.x) * 0.5f &&
-            absoluteFloat(z - car->position.y) < (selfDepth + car->size.z) * 0.5f)
+        const float collisionX = (selfWidth + car->size.x) * 0.5f;
+        const float collisionZ = (selfDepth + car->size.z) * 0.5f;
+        const float candidateX = absoluteFloat(x - car->position.x);
+        const float candidateZ = absoluteFloat(z - car->position.y);
+        const float currentX = absoluteFloat(fromX - car->position.x);
+        const float currentZ = absoluteFloat(fromZ - car->position.y);
+        if (candidateX < collisionX && candidateZ < collisionZ &&
+            (candidateX < currentX || candidateZ < currentZ))
             return true;
     }
     return false;
@@ -1529,14 +1566,61 @@ void PicoGTA::updatePerson(Pedestrian *person)
 
     float directionX = person->getDirectionX();
     float directionZ = person->getDirectionZ();
-    const float x = person->position.x + directionX * person->getWalkSpeed();
-    const float z = person->position.y + directionZ * person->getWalkSpeed();
-
+    const float speed = person->getWalkSpeed();
+    const float positionX = person->position.x;
+    const float positionZ = person->position.y;
     const float tx = person->end_position.x;
     const float tz = person->end_position.y;
-    const bool reached =
-        (directionX > 0.0f && x >= tx) || (directionX < 0.0f && x <= tx) ||
-        (directionZ > 0.0f && z >= tz) || (directionZ < 0.0f && z <= tz);
+    const bool sidestepping = person->isSidestepping();
+    float forwardStep = speed;
+    if (sidestepping)
+    {
+        const float remaining = directionX != 0.0f
+                                    ? absoluteFloat(tx - positionX)
+                                    : absoluteFloat(tz - positionZ);
+        if (remaining < forwardStep)
+            forwardStep = remaining;
+    }
+
+    float stepX = directionX * forwardStep;
+    float stepZ = directionZ * forwardStep;
+    float sidestepChange = 0.0f;
+    const float rightX = directionZ;
+    const float rightZ = -directionX;
+    const float sidestepDistance = 0.90f;
+    if (sidestepping)
+    {
+        const float offset = person->getSidestepOffset();
+        if (offset < sidestepDistance)
+        {
+            sidestepChange = speed < sidestepDistance - offset
+                                 ? speed
+                                 : sidestepDistance - offset;
+            stepX = rightX * sidestepChange;
+            stepZ = rightZ * sidestepChange;
+        }
+        else
+        {
+            const float returnAmount = speed < offset ? speed : offset;
+            const float returnX = positionX + directionX * forwardStep - rightX * returnAmount;
+            const float returnZ = positionZ + directionZ * forwardStep - rightZ * returnAmount;
+            int returnBlocker = -1;
+            if (!landscape.blocked(returnX, returnZ, false, positionX, positionZ) &&
+                !personBlocked(returnX, returnZ, index, positionX, positionZ, returnBlocker))
+            {
+                sidestepChange = -returnAmount;
+                stepX = directionX * forwardStep + rightX * sidestepChange;
+                stepZ = directionZ * forwardStep + rightZ * sidestepChange;
+            }
+        }
+    }
+
+    const float x = positionX + stepX;
+    const float z = positionZ + stepZ;
+
+    const bool reached = !sidestepping &&
+                         ((directionX > 0.0f && x >= tx) || (directionX < 0.0f && x <= tx) ||
+                          (directionZ > 0.0f && z >= tz) || (directionZ < 0.0f && z <= tz));
 
     if (reached)
     {
@@ -1644,14 +1728,24 @@ void PicoGTA::updatePerson(Pedestrian *person)
         person->set3DSpriteRotation(atan2f(ndz, ndx) - cityPi * 0.5f);
     }
 
-    if (landscape.blocked(x, z, false, person->position.x, person->position.y) ||
-        personBlocked(x, z, index))
+    int blockingPerson = -1;
+    if (landscape.blocked(x, z, false, positionX, positionZ) ||
+        personBlocked(x, z, index, positionX, positionZ, blockingPerson))
     {
+        if (blockingPerson >= 0)
+        {
+            if (!sidestepping)
+                person->startSidestep();
+            return;
+        }
+        person->cancelSidestep();
         person->keepOnSidewalk();
         return;
     }
 
     person->position_set(x, z);
+    if (sidestepping)
+        person->setSidestepOffset(person->getSidestepOffset() + sidestepChange);
 
     const float offsetX = absoluteFloat(x - player->position.x);
     const float offsetZ = absoluteFloat(z - player->position.y);
@@ -1782,10 +1876,10 @@ void PicoGTA::drawMinimap(Draw *canvas)
         const Building *building = landscape.getBuilding(i);
         if (!building)
             continue;
-        float startX = middleX + (building->x - centerX - building->halfWidth) * step;
-        float endX = middleX + (building->x - centerX + building->halfWidth) * step;
-        float startZ = middleZ + (building->z - centerZ - building->halfDepth) * step;
-        float endZ = middleZ + (building->z - centerZ + building->halfDepth) * step;
+        float startX = middleX + (building->position.x - centerX - building->halfWidth) * step;
+        float endX = middleX + (building->position.x - centerX + building->halfWidth) * step;
+        float startZ = middleZ + (building->position.y - centerZ - building->halfDepth) * step;
+        float endZ = middleZ + (building->position.y - centerZ + building->halfDepth) * step;
         startX = maxFloat(startX, (float)left);
         startZ = maxFloat(startZ, (float)top);
         endX = minFloat(endX, (float)(left + size));
