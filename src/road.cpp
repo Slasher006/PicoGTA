@@ -11,6 +11,7 @@
 namespace
 {
     constexpr uint16_t ROAD_TEXTURE_SIZE = 128;
+    constexpr uint16_t SMALL_ROAD_TEXTURE_SIZE = 64;
     constexpr unsigned ROAD_TEXTURE_SUBDIVISION_DEPTH = 1;
     constexpr float ROAD_PI = 3.14159265358979323846f;
 
@@ -76,7 +77,9 @@ bool Road::load(Level *newLevel)
         }
         if (i == 0)
         {
-            if (!sprite->fromTexturePath(ASSETS_FOLDER "/road.rgb565",
+            if (!sprite->fromTexturePath(ASSETS_FOLDER "/road-64.rgb565",
+                                         SMALL_ROAD_TEXTURE_SIZE, SMALL_ROAD_TEXTURE_SIZE) &&
+                !sprite->fromTexturePath(ASSETS_FOLDER "/road.rgb565",
                                          ROAD_TEXTURE_SIZE, ROAD_TEXTURE_SIZE))
             {
                 ENGINE_LOG_INFO("[Road:load] Failed to load shared road texture\n");
