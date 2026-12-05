@@ -355,28 +355,31 @@ void Landscape::sceneryCallback(int index, Draw *draw, Game *game,
     if (profile.type != Map::RoadSegmentType::HILL && part != 0)
         return;
 
-    const RoadSceneryBounds bounds =
-        getRoadSceneryBounds(axis, line, segment, profile, part);
-    const float keyX[] = {bounds.minX, bounds.minX,
-                          bounds.maxX, bounds.maxX};
-    const float keyZ[] = {bounds.minZ, bounds.maxZ,
-                          bounds.minZ, bounds.maxZ};
-    int farthestKey = 0;
-    float farthestDistance = -1.0f;
-    for (int i = 0; i < ROAD_SCENERY_KEYS; ++i)
+    if (profile.type != Map::RoadSegmentType::HILL)
     {
-        const float dx = keyX[i] - camera.position.x;
-        const float dz = keyZ[i] - camera.position.y;
-        const float distance = dx * dx + dz * dz;
-        if (distance > farthestDistance)
+        const RoadSceneryBounds bounds =
+            getRoadSceneryBounds(axis, line, segment, profile, part);
+        const float keyX[] = {bounds.minX, bounds.minX,
+                              bounds.maxX, bounds.maxX};
+        const float keyZ[] = {bounds.minZ, bounds.maxZ,
+                              bounds.minZ, bounds.maxZ};
+        int farthestKey = 0;
+        float farthestDistance = -1.0f;
+        for (int i = 0; i < ROAD_SCENERY_KEYS; ++i)
         {
-            farthestDistance = distance;
-            farthestKey = i;
+            const float dx = keyX[i] - camera.position.x;
+            const float dz = keyZ[i] - camera.position.y;
+            const float distance = dx * dx + dz * dz;
+            if (distance > farthestDistance)
+            {
+                farthestDistance = distance;
+                farthestKey = i;
+            }
         }
-    }
 
-    if (keyIndex != farthestKey)
-        return;
+        if (keyIndex != farthestKey)
+            return;
+    }
 
     const bool drawShadow = landscape->level->getShadowColor() != 0 &&
                             landscape->level->getLightDirection().y > 0.01f;
@@ -686,11 +689,15 @@ void Landscape::fillCity(float centerX, float centerZ)
                         bounds.maxZ < roadNorth || bounds.minZ > roadSouth)
                         continue;
 
-                    const float keyX[] = {bounds.minX, bounds.minX,
-                                          bounds.maxX, bounds.maxX};
-                    const float keyZ[] = {bounds.minZ, bounds.maxZ,
-                                          bounds.minZ, bounds.maxZ};
-                    for (int i = 0; i < ROAD_SCENERY_KEYS; ++i)
+                    const bool hill = profile.type == Map::RoadSegmentType::HILL;
+                    // Sort each hill section at the road center so its bank
+                    // can cover actors beyond the ridge.
+                    const float keyX[] = {hill ? (bounds.minX + bounds.maxX) * 0.5f : bounds.minX,
+                                          bounds.minX, bounds.maxX, bounds.maxX};
+                    const float keyZ[] = {hill ? (bounds.minZ + bounds.maxZ) * 0.5f : bounds.minZ,
+                                          bounds.maxZ, bounds.minZ, bounds.maxZ};
+                    const int keyCount = hill ? 1 : ROAD_SCENERY_KEYS;
+                    for (int i = 0; i < keyCount; ++i)
                     {
                         const int reference =
                             currentRoadPieceIndex * Road::HILL_PARTS *
